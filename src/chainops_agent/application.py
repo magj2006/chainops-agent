@@ -1,8 +1,17 @@
 from dataclasses import dataclass
+from decimal import Decimal
+
+from chainops_agent.intent import AgentIntent
+from chainops_agent.intent_extractor import (
+    DeterministicIntentExtractor,
+    IntentExtractor,
+)
 
 from .errors import InvalidAddressError, RpcUnavailableError
 from .graph import graph
 from .state import AgentState
+
+WEI_PER_ETH = 10**18
 
 
 @dataclass(frozen=True)
@@ -42,8 +51,44 @@ def run_balance_check(
         return AgentExecutionResult(
             ok=False,
             error_code="RPC_UNAVAILABLE",
-            message=(
-                "Blockchain RPC is currently unavailable. "
-                "Please retry later."
-            ),
+            message=("Blockchain RPC is currently unavailable. Please retry later."),
         )
+
+
+def run_intent(intent: AgentIntent) -> AgentExecutionResult:
+    """Execute a validated intent through the existing application layer."""
+
+    if intent.needs_clarification or intent.address is None:
+        return AgentExecutionResult(
+            ok=False,
+            error_code="NEEDS_CLARIFICATION",
+            message="Please provide a valid Ethereum wallet address.",
+        )
+
+    if intent.intent != "get_eth_balance":
+        return AgentExecutionResult(
+            ok=False,
+            error_code="UNSUPPORTED_INTENT",
+            message=f"Unsupported intent: {intent.intent}",
+        )
+
+    # Convert ETH decimal string to integer Wei.
+    # Decimal avoids floating-point precision errors.
+    threshold_wei = int(Decimal(intent.threshold_eth) * WEI_PER_ETH)
+
+    return run_balance_check(
+        address=intent.address,
+        threshold_wei=threshold_wei,
+    )
+
+
+def handle_user_request(
+    text: str,
+    extractor: IntentExtractor | None = None,
+) -> AgentExecutionResult:
+    """Convert natural language into an intent and execute it."""
+
+    active_extractor = extractor or DeterministicIntentExtractor()
+    intent = active_extractor.extract(text)
+
+    return run_intent(intent)
