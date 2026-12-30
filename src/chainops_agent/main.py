@@ -9,9 +9,7 @@ from .application import run_balance_check
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="ChainOps deterministic Web3 agent"
-    )
+    parser = argparse.ArgumentParser(description="ChainOps deterministic Web3 agent")
 
     parser.add_argument(
         "--verbose",

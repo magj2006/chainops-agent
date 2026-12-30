@@ -12,10 +12,7 @@ def main() -> None:
     print("\n=== Edges ===")
 
     for edge in graph_structure.edges:
-        print(
-            f"- {edge.source} -> {edge.target}, "
-            f"conditional={edge.conditional}"
-        )
+        print(f"- {edge.source} -> {edge.target}, conditional={edge.conditional}")
 
     print("\n=== Mermaid ===")
     print(graph_structure.draw_mermaid())

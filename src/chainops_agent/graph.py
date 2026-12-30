@@ -14,14 +14,18 @@ from .state import AgentState
 builder = StateGraph(AgentState)
 
 # Register nodes
-builder.add_node("get_balance", get_balance_node, retry_policy=RetryPolicy(
+builder.add_node(
+    "get_balance",
+    get_balance_node,
+    retry_policy=RetryPolicy(
         max_attempts=3,
         initial_interval=0.2,
         backoff_factor=2.0,
         max_interval=1.0,
         jitter=False,
         retry_on=RpcUnavailableError,
-    ),)
+    ),
+)
 builder.add_node("check_balance", check_balance_node)
 builder.add_node("eligible_node", eligible_node)
 builder.add_node("insufficient_node", insufficient_node)

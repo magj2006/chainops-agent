@@ -19,9 +19,7 @@ class FakeGraph:
 
 
 def test_application_handles_rpc_unavailable(monkeypatch):
-    fake_graph = FakeGraph(
-        RpcUnavailableError("RPC failed")
-    )
+    fake_graph = FakeGraph(RpcUnavailableError("RPC failed"))
 
     monkeypatch.setattr(
         application,
@@ -41,9 +39,7 @@ def test_application_handles_rpc_unavailable(monkeypatch):
 
 
 def test_application_handles_invalid_address(monkeypatch):
-    fake_graph = FakeGraph(
-        InvalidAddressError("Invalid address")
-    )
+    fake_graph = FakeGraph(InvalidAddressError("Invalid address"))
 
     monkeypatch.setattr(
         application,
@@ -63,9 +59,7 @@ def test_application_handles_invalid_address(monkeypatch):
 
 
 def test_application_does_not_swallow_unexpected_errors(monkeypatch):
-    fake_graph = FakeGraph(
-        RuntimeError("Unexpected programming error")
-    )
+    fake_graph = FakeGraph(RuntimeError("Unexpected programming error"))
 
     monkeypatch.setattr(
         application,

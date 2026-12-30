@@ -49,8 +49,7 @@ def eligible_node(state: AgentState) -> AgentState:
 
     return {
         "message": (
-            "Balance check passed. "
-            "The wallet meets the required balance threshold."
+            "Balance check passed. The wallet meets the required balance threshold."
         ),
     }
 

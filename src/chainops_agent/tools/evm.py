@@ -28,6 +28,4 @@ def get_eth_balance(address: str) -> int:
         return w3.eth.get_balance(checksum_address)
 
     except (RequestsConnectionError, RequestsTimeout) as exc:
-        raise RpcUnavailableError(
-            f"RPC request failed: {RPC_URL}"
-        ) from exc
+        raise RpcUnavailableError(f"RPC request failed: {RPC_URL}") from exc

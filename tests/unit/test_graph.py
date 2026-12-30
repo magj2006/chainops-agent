@@ -54,13 +54,10 @@ def test_balance_check_routing(
 
     # Verify the selected conditional branch.
     if expected_eligible:
-        assert result["message"].startswith(
-            "Balance check passed."
-        )
+        assert result["message"].startswith("Balance check passed.")
     else:
-        assert result["message"].startswith(
-            "Balance check failed."
-        )
+        assert result["message"].startswith("Balance check failed.")
+
 
 def test_graph_retries_transient_rpc_error(monkeypatch) -> None:
     calls = []
@@ -92,6 +89,7 @@ def test_graph_retries_transient_rpc_error(monkeypatch) -> None:
     assert result["balance_wei"] == BALANCE_WEI
     assert result["eligible"] is True
 
+
 def test_graph_does_not_retry_value_error(monkeypatch) -> None:
     calls = []
 
@@ -117,6 +115,7 @@ def test_graph_does_not_retry_value_error(monkeypatch) -> None:
         )
 
     assert len(calls) == 1
+
 
 def test_graph_raises_after_retry_exhaustion(monkeypatch):
     calls = []
