@@ -7,7 +7,11 @@ from chainops_agent.intent_extractor import (
     IntentExtractor,
 )
 
-from .errors import InvalidAddressError, RpcUnavailableError
+from .errors import (
+    IntentExtractionError,
+    InvalidAddressError,
+    RpcUnavailableError,
+)
 from .graph import graph
 from .state import AgentState
 
@@ -86,9 +90,20 @@ def handle_user_request(
     text: str,
     extractor: IntentExtractor | None = None,
 ) -> AgentExecutionResult:
-    """Convert natural language into an intent and execute it."""
+    """Extract an intent and execute it through the application layer."""
 
-    active_extractor = extractor or DeterministicIntentExtractor()
-    intent = active_extractor.extract(text)
+    active_extractor = (
+        extractor if extractor is not None else DeterministicIntentExtractor()
+    )
+
+    try:
+        intent = active_extractor.extract(text)
+
+    except IntentExtractionError as exc:
+        return AgentExecutionResult(
+            ok=False,
+            error_code=exc.error_code,
+            message=exc.user_message,
+        )
 
     return run_intent(intent)

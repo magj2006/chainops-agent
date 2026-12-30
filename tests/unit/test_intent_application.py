@@ -1,8 +1,12 @@
 from unittest.mock import create_autospec
 
+import pytest
+
 from chainops_agent import application
 from chainops_agent.application import AgentExecutionResult
+from chainops_agent.errors import OllamaUnavailableError
 from chainops_agent.intent import AgentIntent
+from chainops_agent.intent_extractor import DeterministicIntentExtractor
 
 ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"
 
@@ -151,3 +155,39 @@ def test_eth_to_wei_conversion_preserves_one_wei(monkeypatch):
         address=ADDRESS,
         threshold_wei=1,
     )
+
+
+def test_handle_user_request_maps_ollama_unavailable(monkeypatch):
+    """An Ollama outage should become a structured application error."""
+
+    extractor = create_autospec(
+        DeterministicIntentExtractor,
+        instance=True,
+        spec_set=True,
+    )
+
+    extractor.extract.side_effect = OllamaUnavailableError("Ollama connection refused.")
+
+    result = application.handle_user_request(
+        "Check my ETH balance.",
+        extractor=extractor,
+    )
+
+    assert result.ok is False
+    assert result.error_code == "OLLAMA_UNAVAILABLE"
+
+    extractor.extract.assert_called_once_with("Check my ETH balance.")
+
+
+def test_handle_user_request_does_not_swallow_unexpected_extractor_errors():
+    """Unexpected programming errors must propagate."""
+
+    class BrokenExtractor:
+        def extract(self, text):
+            raise RuntimeError("Unexpected extractor bug.")
+
+    with pytest.raises(RuntimeError):
+        application.handle_user_request(
+            "Check my ETH balance.",
+            extractor=BrokenExtractor(),
+        )
