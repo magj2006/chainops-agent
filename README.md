@@ -126,6 +126,9 @@ M3 is being implemented so that the model can select tools, but tool execution r
 | `tests/unit/` | Fast deterministic unit tests |
 | `tests/integration/` | Anvil and Ollama integration tests |
 | `docs/` | Milestone records, architecture and experiments |
+| `src/chainops_agent/conversation_state.py` | M3 conversation state |
+| `src/chainops_agent/tools/definitions.py` | Explicit tool contracts and input schemas |
+| `src/chainops_agent/tools/registry.py` | Registered tool lookup and invocation |
 
 ## Intent contract
 
@@ -212,6 +215,7 @@ uv run pytest tests/integration/test_ollama_intent.py -v
 | `a6db960` | M1 | Deterministic Web3 Agent |
 | `a2eaa3c` | M2.3 | Integrate validated intents with balance application |
 | `aac29ed` | M2.4 | Add Ollama structured intent extraction |
+| `5b31e01` | M3.1 | Add agent conversation state |
 
 ## Documentation
 

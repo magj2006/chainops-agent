@@ -46,3 +46,11 @@ class InvalidAgentIntentError(IntentExtractionError):
 
     error_code = "INVALID_AGENT_INTENT"
     user_message = "The model output does not satisfy the AgentIntent schema."
+
+
+class DuplicateToolError(ValueError):
+    """Raised when a tool name is registered more than once."""
+
+
+class UnknownToolError(LookupError):
+    """Raised when a requested tool is not registered."""
