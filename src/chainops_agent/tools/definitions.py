@@ -49,13 +49,36 @@ class ToolDefinition[ArgsT: BaseModel, ResultT]:
         if not isinstance(self.is_read_only, bool):
             raise TypeError("is_read_only must be a boolean.")
 
-    def invoke(self, arguments: Mapping[str, object]) -> ResultT:
+    def validate_arguments(
+        self,
+        arguments: Mapping[str, object],
+    ) -> ArgsT:
+        """Validate untrusted arguments without executing the tool."""
+
         if not isinstance(arguments, Mapping):
             raise TypeError("Tool arguments must be a mapping.")
 
-        validated_arguments = self.args_schema.model_validate(dict(arguments))
+        return self.args_schema.model_validate(dict(arguments))
 
-        return self.executor(validated_arguments)
+
+    def execute_validated(self, arguments: ArgsT) -> ResultT:
+        """Execute arguments that have already passed schema validation."""
+
+        if not isinstance(arguments, self.args_schema):
+            raise TypeError(
+                f"Expected validated arguments of type "
+                f"{self.args_schema.__name__}."
+            )
+
+        return self.executor(arguments)
+
+
+    def invoke(self, arguments: Mapping[str, object]) -> ResultT:
+        """Validate arguments and execute the tool."""
+
+        validated_arguments = self.validate_arguments(arguments)
+
+        return self.execute_validated(validated_arguments)
 
 
 class GetEthBalanceInput(BaseModel):
