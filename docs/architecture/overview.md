@@ -190,6 +190,8 @@ class AgentConversationState(MessagesState, total=False):
 | `src/chainops_agent/routing.py` | M1 conditional routing |
 | `src/chainops_agent/tools/evm.py` | Web3.py / JSON-RPC integration boundary |
 | `src/chainops_agent/errors.py` | Domain, RPC and intent-extraction exceptions |
+| `src/chainops_agent/tools/definitions.py` | Explicit tool contracts and input schemas |
+| `src/chainops_agent/tools/registry.py` | Registered tool lookup and invocation |
 | `tests/unit/` | Fast deterministic unit tests |
 | `tests/integration/` | Anvil and real Ollama integration tests |
 
@@ -357,4 +359,4 @@ The current system cannot:
 | M1 | `a6db960` | Completed |
 | M2.3 | `a2eaa3c` | Completed |
 | M2.4 | `aac29ed` | Completed |
-| M3.1 | — | In progress |
+| M3.1 | `5b31e01` | Completed |

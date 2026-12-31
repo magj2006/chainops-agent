@@ -216,12 +216,14 @@ uv run pytest tests/integration/test_ollama_intent.py -v
 | `a2eaa3c` | M2.3 | Integrate validated intents with balance application |
 | `aac29ed` | M2.4 | Add Ollama structured intent extraction |
 | `5b31e01` | M3.1 | Add agent conversation state |
+| `67c30b5` | M3.2 | Add explicit tool registry |
 
 ## Documentation
 
 - `docs/architecture-overview.md` — current architecture and boundaries
 - `docs/01-deterministic-web3-agent.md` — M1 learning and implementation record
 - `docs/02-llm-intent-and-structured-output.md` — M2 implementation record
+- `docs/03-tool-definition-and-registry.md` — M3 implementation record
 - `docs/rpc-failure-retry.md` — M1 RPC retry experiment
 
 ## Current limitations
