@@ -312,8 +312,7 @@ Conceptually:
 
 ```python
 @dataclass(frozen=True)
-class ToolDefinition[ArgsT: BaseModel, ResultT]:
-    ...
+class ToolDefinition[ArgsT: BaseModel, ResultT]: ...
 ```
 
 The tool definition is responsible for argument validation before execution.
@@ -524,7 +523,7 @@ create_autospec(...)
 or:
 
 ```python
-autospec=True
+autospec = True
 ```
 
 This prevents stale mocks from silently accepting incorrect production signatures.

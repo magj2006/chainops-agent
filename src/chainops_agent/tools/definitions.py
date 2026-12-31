@@ -60,18 +60,15 @@ class ToolDefinition[ArgsT: BaseModel, ResultT]:
 
         return self.args_schema.model_validate(dict(arguments))
 
-
     def execute_validated(self, arguments: ArgsT) -> ResultT:
         """Execute arguments that have already passed schema validation."""
 
         if not isinstance(arguments, self.args_schema):
             raise TypeError(
-                f"Expected validated arguments of type "
-                f"{self.args_schema.__name__}."
+                f"Expected validated arguments of type {self.args_schema.__name__}."
             )
 
         return self.executor(arguments)
-
 
     def invoke(self, arguments: Mapping[str, object]) -> ResultT:
         """Validate arguments and execute the tool."""

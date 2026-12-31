@@ -54,3 +54,31 @@ class DuplicateToolError(ValueError):
 
 class UnknownToolError(LookupError):
     """Raised when a requested tool is not registered."""
+
+
+class OllamaToolCallingError(RuntimeError):
+    """Base exception for Ollama tool-calling failures."""
+
+    error_code = "OLLAMA_TOOL_CALLING_FAILED"
+    user_message = "Unable to obtain a valid tool-calling response from Ollama."
+
+
+class OllamaToolCallingUnavailableError(OllamaToolCallingError):
+    """Raised when the Ollama service cannot be reached for tool calling."""
+
+    error_code = "OLLAMA_TOOL_CALLING_UNAVAILABLE"
+    user_message = "Ollama is unavailable. Please check the local service."
+
+
+class OllamaToolCallingAPIError(OllamaToolCallingError):
+    """Raised when Ollama returns an HTTP/API error for tool calling."""
+
+    error_code = "OLLAMA_TOOL_CALLING_API_ERROR"
+    user_message = "Ollama rejected the tool-calling request."
+
+
+class OllamaToolCallingResponseError(OllamaToolCallingError):
+    """Raised when an Ollama tool-calling response is malformed."""
+
+    error_code = "OLLAMA_TOOL_CALLING_INVALID_RESPONSE"
+    user_message = "Ollama returned an invalid tool-calling response."

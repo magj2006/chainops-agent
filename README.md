@@ -4,18 +4,19 @@
 
 ## Current status
 
-**Current milestone: M3.3 — Tool Policy Gate (in progress)**
-
-Completed milestones:
+**Next milestone: M3.4 — LLM Tool Calling**
 
 | Milestone | Status | Main result |
 |---|---|---|
 | M1 | Completed | Deterministic ETH balance workflow with LangGraph, Web3.py, Anvil, retries, structured errors and tests |
-| M2.1–M2.3 | Completed | Pydantic intent contract, deterministic intent extraction, application integration, ETH→Wei precision boundary and autospec tests |
+| M2.1–M2.3 | Completed | Pydantic intent contract, deterministic intent extraction, application integration, exact ETH-to-Wei conversion and autospec tests |
 | M2.4 | Completed | Ollama/Qwen3.5 9B structured intent extraction with JSON Schema, Pydantic validation, bounded repair and real integration tests |
 | M3.1 | Completed | Conversation/message state with LangGraph `MessagesState` |
 | M3.2 | Completed | Explicit tool definitions, Pydantic tool schemas and tool registry |
-| M3.3 | In progress | Tool allowlist, read-only execution policy and tool-call execution budget |
+| M3.3 | Completed | Tool allowlist, read-only execution policy and per-run tool-call budget |
+| M3.4 | Planned | Ollama tool declarations and validated tool-call proposals |
+| M3.5 | Planned | Policy-controlled LangGraph agent loop and tool-result round trips |
+| M3.6 | Planned | Human approval and resume semantics for side-effecting operations |
 
 ## Project goal
 
@@ -75,6 +76,8 @@ M1 Deterministic Execution
 
 ### M3 — controlled tool calling
 
+The intended end-to-end flow is:
+
 ```text
 User
   ↓
@@ -84,11 +87,15 @@ LLM
   ↓
 Tool Call Proposal
   ↓
+Tool Registry Lookup
+  ↓
+Tool Definition
+  ↓
 Argument Schema Validation
   ↓
 Tool Policy Gate
   ↓
-Tool Registry
+Consume Execution Budget
   ↓
 Deterministic Tool Executor
   ↓
@@ -103,7 +110,7 @@ LLM
 Final Response
 ```
 
-The model may propose a tool call, but it does not receive unrestricted access to Python functions, Web3 providers, RPC endpoints or signing keys.
+The model may propose a tool call, but it does not receive unrestricted access to Python functions, Web3 providers, RPC endpoints or signing keys. The Policy Gate is implemented, while the model-to-tool runtime integration is being added in M3.4 and M3.5.
 
 ## Technology stack
 
@@ -127,20 +134,19 @@ The model may propose a tool call, but it does not receive unrestricted access t
 | `src/chainops_agent/intent.py` | Trusted Pydantic `AgentIntent` contract |
 | `src/chainops_agent/intent_extractor.py` | Intent extractor protocol and deterministic implementation |
 | `src/chainops_agent/llm_intent_extractor.py` | Ollama structured intent extraction |
-| `src/chainops_agent/conversation_state.py` | M3 conversation/message state |
-| `src/chainops_agent/state.py` | M1 deterministic execution state |
+| `src/chainops_agent/conversation_state.py` | Conversation/message state and run-scoped counters |
+| `src/chainops_agent/state.py` | Deterministic M1 execution state |
 | `src/chainops_agent/graph.py` | M1 LangGraph execution graph and RPC retry policy |
-| `src/chainops_agent/nodes.py` | M1 execution nodes |
+| `src/chainops_agent/nodes.py` | M1 deterministic execution nodes |
 | `src/chainops_agent/routing.py` | M1 conditional routing |
 | `src/chainops_agent/tools/evm.py` | Web3.py / Ethereum JSON-RPC integration boundary |
-| `src/chainops_agent/tools/definitions.py` | Explicit tool contracts and Pydantic input schemas |
+| `src/chainops_agent/tools/definitions.py` | Explicit tool contracts, Pydantic schemas, argument validation and validated execution |
 | `src/chainops_agent/tools/registry.py` | Explicit tool registration, lookup and invocation |
-| `src/chainops_agent/tools/policy.py` | M3.3 execution policy and authorization decision layer |
-| `src/chainops_agent/errors.py` | Stable infrastructure, domain and tool-related exceptions |
+| `src/chainops_agent/tools/policy.py` | Tool allowlist, read-only policy and execution-budget decisions |
 | `tests/unit/` | Deterministic unit tests |
 | `tests/integration/` | Anvil and real Ollama integration tests |
 | `docs/architecture/` | Current architecture documentation |
-| `docs/learning/` | Milestone implementation and learning records |
+| `docs/learning/` | One learning document per major milestone |
 | `docs/experiments/` | Reproducible engineering experiments |
 
 ## Current supported operation
@@ -172,15 +178,9 @@ threshold_eth
 needs_clarification
 ```
 
-The only executable intent currently supported is:
+The only executable intent currently supported is `get_eth_balance`.
 
-```text
-get_eth_balance
-```
-
-Structured LLM output is never considered trusted solely because it was returned using a JSON Schema.
-
-The application validates all model output through Pydantic before execution.
+Structured LLM output is never considered trusted solely because it was returned using a JSON Schema. The application validates model output through Pydantic before execution.
 
 ## Precision boundary
 
@@ -190,29 +190,17 @@ Ethereum balances are represented internally in Wei.
 1 ETH = 10^18 Wei
 ```
 
-Decimal user input is converted using `Decimal`.
-
-Binary floating point is not used for exact asset quantities.
-
-Example:
+Decimal user input is converted using `Decimal`. Binary floating point is not used for exact asset quantities.
 
 ```text
 0.25 ETH
-        ↓
+    ↓
 250000000000000000 Wei
 ```
 
 ## Tool architecture
 
-M3.2 establishes three distinct concepts:
-
-```text
-Tool Definition
-      ↓
-Tool Registry
-      ↓
-Tool Executor
-```
+The tool system separates capability definition, registration, authorization and execution.
 
 ### Tool Definition
 
@@ -224,41 +212,15 @@ A `ToolDefinition` contains:
 - executor
 - read-only metadata
 
+`validate_arguments()` validates an untrusted argument mapping and returns the typed input model. `execute_validated()` executes a validated input model. `invoke()` combines validation and execution for direct use, but it does not perform Policy Gate authorization.
+
 ### Tool Registry
 
-`ToolRegistry` defines the explicit set of tools available to the application.
-
-The registry does not discover arbitrary Python functions.
-
-Unknown tools are rejected.
-
-Duplicate tool registration is rejected.
+`ToolRegistry` defines the explicit set of tools available to the application. It does not discover arbitrary Python functions. Unknown tools and duplicate registrations are rejected.
 
 ### Tool Policy
 
-Tool registration alone does not grant permission to execute.
-
-M3.3 introduces a separate policy boundary:
-
-```text
-Tool Registry
-      ↓
-Tool exists
-      ↓
-Schema validation
-      ↓
-Tool Policy Gate
-      ↓
-ALLOW / DENY
-      ↓
-Executor
-```
-
-This separation is intentional.
-
-## M3.3 policy direction
-
-The current M3.3 design uses:
+Tool registration alone does not grant permission to execute. The policy layer evaluates:
 
 ```text
 allowed_tools
@@ -266,19 +228,25 @@ read_only_only
 max_tool_calls
 ```
 
-The default policy is expected to allow:
+The default policy permits `get_eth_balance`, requires read-only operations and limits each run to three authorized tool dispatches.
+
+The intended controlled dispatch order is:
 
 ```text
-get_eth_balance
+Tool Registry Lookup
+        ↓
+Tool Definition
+        ↓
+Argument Validation
+        ↓
+Tool Policy Gate
+        ↓
+ALLOW / DENY
+        ↓
+On ALLOW: update budget, then execute validated arguments
 ```
 
-and reject side-effecting tools.
-
-The execution budget is currently designed around a maximum of three authorized tool calls per agent run.
-
-The counter is consumed when a tool call is authorized, before execution.
-
-This prevents repeated execution failures from being used to replenish or bypass the tool-call budget.
+A denial does not consume the budget. An authorization consumes one budget unit before execution, so a failed tool execution cannot restore that authorization. The current `ToolRegistry.invoke()` convenience method does not call the Policy Gate; the Agent Runtime must use the controlled dispatch path rather than treating `invoke()` as an authorization boundary.
 
 ## Testing
 
@@ -335,8 +303,8 @@ git diff --check
 8. Unexpected programming errors are not silently converted into business errors.
 9. Unit tests should prefer `create_autospec()` or `autospec=True` when mocking existing interfaces.
 10. Exact blockchain quantities use integer minimum units.
-11. Every meaningful milestone receives an independent Git commit.
-12. Every meaningful milestone receives corresponding documentation updates.
+11. The Agent Runtime must dispatch tools through the Policy Gate; registry lookup alone is not authorization.
+12. Every meaningful milestone receives an independent Git commit and corresponding documentation update.
 13. Planned features must never be described as implemented features.
 
 ## Milestone history
@@ -349,8 +317,7 @@ git diff --check
 | `5b31e01` | M3.1 | Add agent conversation state |
 | `67c30b5` | M3.2 | Add explicit tool registry |
 | `44a81ad` | Documentation | Update current architecture documentation |
-
-M3.3 receives its own commit only after implementation, test validation and documentation are complete.
+| `c548fc8` | M3.3 | Add tool policy gate |
 
 ## Documentation
 
@@ -360,19 +327,21 @@ M3.3 receives its own commit only after implementation, test validation and docu
 
 ### Learning records
 
-- `docs/learning/01-deterministic-web3-agent.md` — M1 implementation record
-- `docs/learning/02-llm-intent-and-structured-output.md` — M2 implementation record
-- `docs/learning/03-tool-definition-and-registry.md` — M3.2 implementation record
-- `docs/learning/04-tool-policy-gate.md` — M3.3 design and implementation record
+- `docs/learning/00-project-bootstrap.md` — project setup and development environment
+- `docs/learning/01-deterministic-web3-agent.md` — deterministic Web3 execution
+- `docs/learning/02-llm-intent-and-structured-output.md` — structured intent extraction
+- `docs/learning/03-tool-system-and-policy.md` — conversation state, tool definitions, registry and policy gate
 
 ### Experiments
 
-- `docs/experiments/rpc-failure-retry.md` — M1 RPC retry experiment
+- `docs/experiments/README.md` — experiment documentation conventions
+- `docs/experiments/rpc-failure-retry.md` — RPC retry experiment
 
 ## Current limitations
 
 The project does not yet implement:
 
+- LLM tool-call integration and bounded agent loop (M3.4/M3.5 in progress)
 - arbitrary tool discovery
 - transaction signing
 - wallet key management
@@ -386,4 +355,4 @@ The project does not yet implement:
 - multi-agent orchestration
 - autonomous unrestricted tool execution
 
-These capabilities are intentionally introduced only after deterministic execution, tool registration and policy boundaries are established.
+These capabilities are intentionally introduced only after deterministic execution, explicit tool registration and policy boundaries are established.

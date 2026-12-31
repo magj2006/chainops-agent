@@ -1,4 +1,4 @@
-# 03 — M3 Tool System and Policy
+# 03 — Tool System and Policy
 
 > Milestone: M3 — Agent Orchestration & Tool Calling  
 > Status: In Progress  
