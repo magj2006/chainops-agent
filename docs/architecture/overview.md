@@ -1,156 +1,360 @@
 # ChainOps Agent Architecture
 
-> Current milestone: M1 — Deterministic Web3 Agent
-> Runtime: Python 3.12, LangGraph, Web3.py, local Anvil JSON-RPC
+> Current milestone: M3 — Agent Orchestration & Tool Calling (in progress)
+> Completed baseline: M1 deterministic execution + M2 structured intent pipeline
+> Runtime: Python 3.12+, LangGraph, Pydantic, Ollama, Web3.py, Foundry Anvil
 
 ## 1. Purpose and current scope
 
-ChainOps Agent is being built as an engineering learning project for a Web3 AI agent. The project is developed incrementally: the current M1 implementation is intentionally deterministic and does not use an LLM to decide what to do.
+ChainOps Agent is an incremental engineering project for building a Web3 AI agent while keeping execution deterministic and policy-controlled.
 
-M1 implements one narrow workflow: query an Ethereum address's native ETH balance, compare it with a configured threshold, and return an eligibility result. This small workflow establishes the application structure, graph orchestration, Web3 integration boundary, error contract, retries, CLI, and tests that later milestones can extend.
+M1 established the deterministic blockchain execution path. M2 added natural-language intent extraction and structured LLM output. M3 now introduces conversation state and controlled tool calling.
 
-## 2. Current workflow
+The current system supports one read-only blockchain operation:
 
-```mermaid
-flowchart TD
-    START([START]) --> GB[get_balance]
-    GB --> CBC[check_balance]
-    CBC -->|balance >= threshold| EL[eligible_node]
-    CBC -->|balance < threshold| IN[insufficient_node]
-    EL --> END([END])
-    IN --> END
+```text
+get_eth_balance
 ```
 
-The graph has two decision branches:
+M3 does not yet grant the model unrestricted access to Python functions or blockchain operations.
 
-- When `balance_wei >= threshold_wei`, the agent follows `eligible_node`.
-- When `balance_wei < threshold_wei`, the agent follows `insufficient_node`.
+## 2. Architectural principles
 
-The comparison is performed in integer Wei. The workflow does not convert balances to floating-point ETH for the decision, avoiding floating-point precision errors.
+### 2.1 LLM is an untrusted proposer
 
-## 3. Runtime data flow
+The model may propose:
 
-1. The CLI parses the target Ethereum address and the threshold expressed in ETH.
-2. The application entry point converts the threshold to Wei using decimal-safe arithmetic.
-3. `run_balance_check` invokes the compiled LangGraph with the initial state.
-4. `get_balance` calls the EVM integration tool to query the address's native ETH balance.
-5. `check_balance` compares `balance_wei` with `threshold_wei` and records the decision state.
-6. The conditional edge routes execution to `eligible_node` or `insufficient_node`.
-7. The application returns an `AgentExecutionResult`; the CLI prints the result or a known operational error and exits with an appropriate status.
+- an intent
+- a tool name
+- tool arguments
+- a conversational response
 
-## 4. State contract
+The application decides whether that proposal is valid and executable.
 
-The graph state is defined in `src/chainops_agent/state.py` as a `TypedDict` named `AgentState`.
+### 2.2 Deterministic execution boundary
 
-The state carries the workflow inputs and outputs, including:
+The execution boundary is:
 
-- `address`: target Ethereum address.
-- `threshold_wei`: comparison threshold as an integer number of Wei.
-- `balance_wei`: queried native ETH balance as an integer number of Wei.
-- `is_eligible`: boolean decision produced by the comparison node.
-- `message`: human-readable result message.
+```text
+LLM
+ ↓
+Structured output
+ ↓
+Pydantic validation
+ ↓
+Application policy
+ ↓
+Tool registry
+ ↓
+Deterministic executor
+```
 
-Graph nodes return partial state updates. LangGraph merges those updates into the current state; a node does not need to reconstruct and return every existing state key.
+The model cannot bypass the application layer and directly call Web3.py or JSON-RPC.
+
+### 2.3 Monetary precision
+
+All on-chain amounts are represented internally in integer Wei.
+
+```text
+User/model decimal string
+        ↓
+Decimal
+        ↓
+Wei int
+        ↓
+Web3.py / Graph State
+```
+
+No floating-point arithmetic is used for exact asset amounts.
+
+## 3. Current runtime architecture
+
+### 3.1 M2 intent path
+
+```text
+User
+  |
+  v
+Natural Language
+  |
+  v
+IntentExtractor
+  |
+  +-----------------------------+
+  |                             |
+  v                             v
+Deterministic             Ollama/Qwen3.5 9B
+Extractor                 Structured Output
+  |                             |
+  +-------------+---------------+
+                |
+                v
+          AgentIntent
+           Pydantic
+                |
+                v
+        Application Layer
+                |
+                v
+        run_balance_check()
+                |
+                v
+             LangGraph
+                |
+                v
+          get_balance node
+                |
+                v
+           Web3.py / RPC
+```
+
+### 3.2 M3 target path
+
+```text
+User
+  |
+  v
+Conversation State
+  |
+  v
+LLM
+  |
+  v
+AI Message / Tool Call Proposal
+  |
+  v
+Tool Policy Gate
+  |
+  v
+Tool Registry
+  |
+  v
+Tool Executor
+  |
+  v
+Web3 / RPC
+  |
+  v
+ToolMessage
+  |
+  v
+Conversation State
+  |
+  v
+LLM Final Response
+```
+
+## 4. State model
+
+### 4.1 M1 deterministic state
+
+`src/chainops_agent/state.py` defines the execution state used by the original balance workflow.
+
+Conceptually:
+
+```text
+address
+threshold_wei
+balance_wei
+eligible
+message
+```
+
+It remains a stable deterministic execution contract.
+
+### 4.2 M3 conversation state
+
+M3 introduces a separate conversation state rather than mutating the M1 state contract.
+
+Planned structure:
+
+```python
+class AgentConversationState(MessagesState, total=False):
+    tool_call_count: int
+```
+
+`messages` is managed through LangGraph's message reducer semantics, while `tool_call_count` is maintained by application code as an execution-budget control.
 
 ## 5. Module responsibilities
 
 | Path | Responsibility |
 |---|---|
-| `src/chainops_agent/main.py` | CLI argument parsing, logging configuration, exit codes, and user-facing output. |
-| `src/chainops_agent/application.py` | Application entry point; invokes the graph and maps expected exceptions to `AgentExecutionResult`. |
-| `src/chainops_agent/state.py` | Defines the graph's typed state contract. |
-| `src/chainops_agent/nodes.py` | Implements graph node functions and their state updates. |
-| `src/chainops_agent/routing.py` | Implements the conditional routing decision after the balance comparison. |
-| `src/chainops_agent/graph.py` | Builds and compiles the LangGraph workflow and configures the node retry policy. |
-| `src/chainops_agent/errors.py` | Defines application-level exception types. |
-| `src/chainops_agent/tools/evm.py` | Encapsulates Web3.py provider configuration and native ETH balance lookup. |
-| `scripts/check_chain.py` | Small diagnostic script for checking the local RPC connection, chain ID, and block height. |
-| `scripts/visualize_graph.py` | Prints graph nodes, edges, and Mermaid representation. |
-| `tests/unit/` | Fast tests using fakes and monkeypatch; does not require Anvil. |
-| `tests/integration/` | Tests that call a running local Anvil JSON-RPC endpoint. |
+| `src/chainops_agent/application.py` | Application entry point, Intent dispatch, stable result/error mapping |
+| `src/chainops_agent/intent.py` | Trusted Pydantic Intent contract |
+| `src/chainops_agent/intent_extractor.py` | Extractor protocol and deterministic implementation |
+| `src/chainops_agent/llm_intent_extractor.py` | Ollama `/api/chat` structured intent extraction |
+| `src/chainops_agent/conversation_state.py` | M3 conversation/message state |
+| `src/chainops_agent/state.py` | M1 deterministic graph state |
+| `src/chainops_agent/graph.py` | M1 LangGraph graph and retry policy |
+| `src/chainops_agent/nodes.py` | M1 execution nodes |
+| `src/chainops_agent/routing.py` | M1 conditional routing |
+| `src/chainops_agent/tools/evm.py` | Web3.py / JSON-RPC integration boundary |
+| `src/chainops_agent/errors.py` | Domain, RPC and intent-extraction exceptions |
+| `tests/unit/` | Fast deterministic unit tests |
+| `tests/integration/` | Anvil and real Ollama integration tests |
 
-## 6. Integration boundary and error handling
+## 6. Error boundaries
 
-The EVM tool is the boundary between the workflow and the blockchain RPC service.
+Known failures are normalized at the layer where they become meaningful.
 
-- It uses Web3.py's `HTTPProvider` to communicate with the configured RPC URL.
-- The HTTP request timeout is configured so a stalled endpoint does not block indefinitely.
-- Provider exception retries are disabled; the graph-level retry policy owns retry behavior for this milestone.
-- Transport connection and timeout failures are normalized to `RpcUnavailableError`.
-- Invalid addresses are rejected as `InvalidAddressError` before the balance query.
-
-The application layer maps known exceptions to stable error codes:
-
-| Exception | Application error code | Retry behavior |
+| Layer | Examples | Contract |
 |---|---|---|
-| `InvalidAddressError` | `INVALID_ADDRESS` | Not retried. |
-| `RpcUnavailableError` | `RPC_UNAVAILABLE` | Eligible for retry at the `get_balance` node. |
-| Unexpected exceptions | Not mapped to a known code | Propagate for diagnosis. |
+| Intent | invalid model JSON, invalid `AgentIntent` | `IntentExtractionError` family |
+| Application | clarification, unsupported intent | `AgentExecutionResult` |
+| RPC | connection/timeout failure | `RpcUnavailableError` |
+| Input validation | invalid Ethereum address | `InvalidAddressError` |
+| Unexpected programming error | bug, invariant violation | propagate for diagnosis |
 
-This separation prevents CLI output and graph logic from depending directly on low-level HTTP exception types.
+The application does not catch all exceptions indiscriminately.
 
-## 7. Retry policy
+## 7. Retry boundaries
 
-The retry policy is attached only to the `get_balance` node:
+M1 RPC retry policy remains attached to the `get_balance` node.
 
-| Parameter | Configured value |
-|---|---:|
-| `max_attempts` | `3` |
-| `initial_interval` | `0.2` seconds |
-| `backoff_factor` | `2.0` |
-| `max_interval` | `1.0` second |
-| `jitter` | `False` |
-| `retry_on` | `RpcUnavailableError` |
+M2 LLM intent repair is bounded separately at the extractor layer.
 
-`max_attempts=3` includes the initial execution. A transient RPC failure can therefore result in one initial attempt and at most two retries. Invalid input and unexpected programming errors are not retried by this policy.
+These retry domains must remain separate:
 
-## 8. Test strategy
+```text
+LLM output repair
+    !=
+RPC retry
+```
+
+A model-output repair attempt must not accidentally rerun a blockchain operation.
+
+## 8. Testing architecture
 
 ### Unit tests
 
-Unit tests use deterministic fakes and monkeypatching to validate:
+Unit tests must not require a running Anvil or Ollama service.
 
-- Balance threshold boundaries (`=`, one Wei above, and one Wei below).
-- The correct conditional graph branch.
-- Retry after transient `RpcUnavailableError` failures.
-- Immediate propagation of non-retryable exceptions.
-- The maximum retry attempt count.
-- Application error mapping and propagation of unexpected exceptions.
-
-Run:
-
-```fish
-uv run pytest -v
-```
-
-The default pytest configuration points at `tests/unit`, so Anvil is not required for this command.
+External interfaces are replaced with deterministic test doubles. When mocking real interfaces, prefer `create_autospec()` or `autospec=True` so a stale mock signature cannot hide a production interface change.
 
 ### Integration tests
 
-Integration tests require Anvil to be running at `http://127.0.0.1:8545` with chain ID `31337`. They validate the actual JSON-RPC connection, balance retrieval, and graph execution against the local chain.
+Anvil tests validate the real EVM execution boundary.
 
-Run:
+Ollama tests validate the real local structured-output provider.
 
-```fish
-uv run pytest tests/integration -v
+The complete M2 integration test combines both:
+
+```text
+Natural Language
+ ↓
+Qwen3.5 9B
+ ↓
+AgentIntent
+ ↓
+Application
+ ↓
+LangGraph
+ ↓
+Anvil
 ```
 
-## 9. Local development tools
+## 9. Security boundary
 
-- `uv` manages the Python project, dependencies, virtual environment, and lockfile.
-- `pytest` runs unit and integration tests.
-- `ruff` checks Python code quality and formatting-related rules.
-- Anvil provides a local EVM JSON-RPC node for reproducible integration tests.
-- `web3.py` provides the Python interface to the EVM JSON-RPC endpoint.
-- LangGraph models the workflow as nodes, edges, conditional routing, shared state, and node retry policy.
+The following sequence is prohibited:
 
-## 10. Current limitations
+```text
+LLM → arbitrary Python function
+LLM → direct RPC
+LLM → private key
+LLM → transaction signer
+```
 
-M1 is a deterministic baseline, not yet an autonomous transaction agent.
+The desired sequence is:
 
-- The workflow supports one read-only operation: native ETH balance lookup.
-- It uses a configured local RPC endpoint; provider selection and failover are not implemented.
-- There is no LLM planning, RAG, wallet signing, transaction construction, simulation, human approval, MCP integration, or multi-agent orchestration yet.
-- Retry handling covers the normalized RPC-unavailable exception; rate-limit classification, circuit breakers, and provider failover are outside M1 scope.
+```text
+LLM
+ ↓
+Proposal
+ ↓
+Schema validation
+ ↓
+Policy validation
+ ↓
+Explicitly registered tool
+ ↓
+Deterministic execution
+```
 
-These are intentionally deferred so the current workflow remains small, testable, and understandable.
+Side-effecting tools will require stronger controls than the current read-only balance tool.
+
+## 10. Current supported operation
+
+The only supported operation remains:
+
+```text
+get_eth_balance
+```
+
+The current system can:
+
+- extract wallet address
+- extract ETH threshold
+- request clarification when information is ambiguous
+- validate structured intent
+- query native ETH balance
+- compare balance against threshold
+
+The current system cannot:
+
+- sign transactions
+- send ETH
+- swap tokens
+- approve contracts
+- manage wallet keys
+
+## 11. M3 roadmap
+
+### M3.1 — Conversation State
+
+- `MessagesState`
+- message reducer semantics
+- tool call execution counter
+- deterministic state tests
+
+### M3.2 — Tool Registry
+
+- explicit tool registration
+- tool schema
+- parameter validation
+- read-only metadata
+
+### M3.3 — Tool Policy Gate
+
+- allowlist
+- execution permissions
+- argument validation
+- execution budget
+
+### M3.4 — LLM Tool Calling
+
+- Ollama tool declarations
+- `tool_calls`
+- `ToolMessage`
+- controlled tool execution
+
+### M3.5 — Agent Loop
+
+- tool selection
+- repeated tool calls
+- termination conditions
+- execution budget
+
+### M3.6 — Human-in-the-loop
+
+- interrupt
+- approval state
+- resume semantics
+
+## 12. Milestone history
+
+| Milestone | Commit | Status |
+|---|---|---|
+| M1 | `a6db960` | Completed |
+| M2.3 | `a2eaa3c` | Completed |
+| M2.4 | `aac29ed` | Completed |
+| M3.1 | — | In progress |

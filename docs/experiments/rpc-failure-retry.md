@@ -6,177 +6,168 @@
 
 ## 1. Experiment objective
 
-This experiment verifies how the agent behaves when the Ethereum JSON-RPC endpoint is unavailable, and confirms that retry behavior is controlled at the LangGraph node layer rather than being unintentionally multiplied by retries inside the Web3 provider.
+This experiment verifies how the agent behaves when the Ethereum JSON-RPC endpoint is unavailable, and confirms that retry behavior is controlled at the LangGraph node layer rather than being unintentionally multiplied by provider-level retries.
 
-The experiment covers four questions:
+The experiment answers four questions:
 
-1. Does an RPC connection failure become a predictable application-level exception?
+1. Does an RPC connection failure become a predictable application exception?
 2. Does LangGraph retry only the RPC operation that is eligible for retry?
-3. Does the graph stop after the configured maximum number of attempts?
-4. Does the application convert a known infrastructure failure into a stable result for the CLI, without hiding unexpected programming errors?
+3. Does execution stop after the configured maximum number of attempts?
+4. Does the application convert known infrastructure failure into a stable result without hiding unexpected programming errors?
 
 ## 2. Components involved
 
-| Component | Responsibility in this experiment |
+| Component | Responsibility |
 |---|---|
-| `src/chainops_agent/tools/evm.py` | Calls the Ethereum JSON-RPC endpoint and normalizes connection/timeout failures. |
-| `src/chainops_agent/errors.py` | Defines `RpcUnavailableError` and `InvalidAddressError`. |
-| `src/chainops_agent/nodes.py` | Invokes the balance tool from the `get_balance` graph node. |
-| `src/chainops_agent/graph.py` | Configures LangGraph's retry policy for the `get_balance` node. |
-| `src/chainops_agent/application.py` | Converts known domain/infrastructure exceptions into `AgentExecutionResult`. |
-| `tests/unit/test_graph.py` | Tests retry counts and the non-retry path with deterministic fakes. |
-| `tests/unit/test_application.py` | Tests application-level error mapping and unexpected exception propagation. |
-| `tests/integration/test_anvil.py` | Exercises the real local Anvil JSON-RPC endpoint. |
+| `src/chainops_agent/tools/evm.py` | Calls Ethereum JSON-RPC and normalizes transport failures |
+| `src/chainops_agent/errors.py` | Defines `RpcUnavailableError` and `InvalidAddressError` |
+| `src/chainops_agent/nodes.py` | Calls the EVM balance tool from the Graph node |
+| `src/chainops_agent/graph.py` | Owns the LangGraph RetryPolicy |
+| `src/chainops_agent/application.py` | Maps known errors to `AgentExecutionResult` |
+| `tests/unit/test_graph.py` | Deterministic retry tests |
+| `tests/unit/test_application.py` | Application error-mapping tests |
+| `tests/integration/test_anvil.py` | Real local Anvil integration tests |
 
-## 3. Failure normalization at the RPC boundary
+## 3. Failure normalization
 
-The EVM tool uses Web3.py's `HTTPProvider` with a finite request timeout and disables its exception retry configuration:
+The EVM tool uses a finite HTTP request timeout and disables provider exception retries for this milestone.
 
-- RPC endpoint: `http://127.0.0.1:8545`
-- Request timeout: 3 seconds
-- Provider exception retries: disabled with `exception_retry_configuration=None`
+```text
+HTTP transport failure
+        ↓
+RpcUnavailableError
+        ↓
+LangGraph RetryPolicy
+```
 
-Connection and timeout exceptions from the HTTP transport are translated into `RpcUnavailableError`.
+Invalid Ethereum addresses are rejected before the RPC request and are not retried.
 
-This creates a stable boundary between infrastructure details and the rest of the application. The graph does not need to know which low-level HTTP exception occurred; it only needs to know that the RPC service is currently unavailable.
+This gives the Graph a stable infrastructure contract rather than requiring it to understand individual HTTP transport exceptions.
 
-Invalid Ethereum addresses are rejected before making the RPC request and raise `InvalidAddressError`. They are input errors, not transient infrastructure failures, so retrying them would not help.
-
-## 4. LangGraph retry policy
-
-The `get_balance` node is configured with the following policy:
+## 4. Retry policy
 
 | Setting | Value | Meaning |
 |---|---:|---|
-| `max_attempts` | `3` | Maximum number of executions, including the first attempt. |
-| `initial_interval` | `0.2` seconds | Initial delay before a retry. |
-| `backoff_factor` | `2.0` | Multiplier applied to the delay after each failed attempt. |
-| `max_interval` | `1.0` second | Upper bound for the retry delay. |
-| `jitter` | `False` | Disables randomized delay for reproducible local tests. |
-| `retry_on` | `RpcUnavailableError` | Only this exception type is eligible for retry. |
+| `max_attempts` | `3` | Maximum total executions, including the first attempt |
+| `initial_interval` | `0.2 s` | Initial retry delay |
+| `backoff_factor` | `2.0` | Exponential backoff multiplier |
+| `max_interval` | `1.0 s` | Maximum retry interval |
+| `jitter` | `False` | Deterministic behavior for tests |
+| `retry_on` | `RpcUnavailableError` | Only transient RPC failures are retried |
 
-The policy is attached to `get_balance`, not to the entire graph. This keeps retries close to the operation that can transiently fail and avoids rerunning unrelated nodes.
+The policy is attached to `get_balance`, not the entire Graph.
 
-With these settings, a retry sequence has at most three attempts. The configured backoff starts at 0.2 seconds and grows by the factor of 2, subject to the 1.0-second cap. Jitter is disabled so unit-test behavior is predictable.
-
-## 5. Test cases and observed results
+## 5. Failure experiments
 
 ### Case A — transient failure, then success
 
-A fake balance function raises `RpcUnavailableError` on its first two invocations and returns a balance on the third.
+```text
+Attempt 1 → RpcUnavailableError
+Attempt 2 → RpcUnavailableError
+Attempt 3 → success
+```
 
-Expected result:
+Expected and observed behavior:
 
-- The graph retries the `get_balance` node.
-- The third attempt succeeds.
-- The fake function is called exactly three times.
-- The graph proceeds to the balance-check and decision nodes.
-
-Observed result: passed. The invocation count was 3 and the graph completed.
+- exactly three calls
+- third attempt succeeds
+- Graph continues to balance comparison and routing
 
 ### Case B — non-retryable exception
 
-A fake balance function raises `ValueError`.
+```text
+Attempt 1 → ValueError
+```
 
-Expected result:
+Expected and observed behavior:
 
-- `ValueError` does not match `retry_on=RpcUnavailableError`.
-- The node is not retried.
-- The exception propagates immediately from graph execution.
-- The fake function is called exactly once.
+- no retry
+- exception propagates immediately
+- exactly one call
 
-Observed result: passed. The invocation count was 1.
+### Case C — retry exhaustion
 
-### Case C — RPC unavailable for all attempts
+```text
+Attempt 1 → failure
+Attempt 2 → failure
+Attempt 3 → failure
+             ↓
+       RetryPolicy exhausted
+             ↓
+       Application Layer
+             ↓
+       RPC_UNAVAILABLE
+```
 
-A fake balance function raises `RpcUnavailableError` on every invocation.
+Expected and observed behavior:
 
-Expected result:
+- no more than three attempts
+- final exception is `RpcUnavailableError`
+- CLI/application reports `RPC_UNAVAILABLE`
 
-- LangGraph executes the node no more than three times.
-- After the final failed attempt, the exception propagates out of graph execution.
-- The fake function is called exactly three times.
+### Case D — application error mapping
 
-Observed result: passed. The invocation count was 3 and the final exception was `RpcUnavailableError`.
+Known exceptions are converted to stable results:
 
-### Case D — application-layer error mapping
+| Exception | Error code |
+|---|---|
+| `InvalidAddressError` | `INVALID_ADDRESS` |
+| `RpcUnavailableError` | `RPC_UNAVAILABLE` |
+| Unexpected `RuntimeError` | Propagated |
 
-The application layer is tested with a fake graph that raises known exceptions.
+### Case E — real local RPC unavailable
 
-Expected result:
+With Anvil stopped:
 
-- `InvalidAddressError` becomes an unsuccessful `AgentExecutionResult` with error code `INVALID_ADDRESS`.
-- `RpcUnavailableError` becomes an unsuccessful result with error code `RPC_UNAVAILABLE`.
-- An unexpected exception such as `RuntimeError` is not silently converted into a known business error; it propagates.
+- the RPC request fails
+- no fake zero balance is produced
+- `RPC_UNAVAILABLE` reaches the application/CLI boundary
+- the process exits non-zero
 
-Observed result: passed.
-
-### Case E — real local RPC endpoint unavailable
-
-Anvil is stopped and the CLI is run against the configured local RPC endpoint.
-
-Expected result:
-
-- The RPC operation fails.
-- The infrastructure failure is surfaced as `RPC_UNAVAILABLE` at the CLI boundary.
-- The CLI exits with a non-zero status.
-- No misleading balance or eligibility result is printed.
-
-Observed result: passed. The CLI reported `RPC_UNAVAILABLE` and the shell exit status was `1`.
+The recorded M1 experiment observed exit status `1`.
 
 ## 6. Why provider retries are disabled
 
-There are two potential retry layers:
+Two retry layers can otherwise multiply actual network requests:
 
-1. Web3.py's HTTP provider / transport layer.
-2. LangGraph's node retry policy.
+1. provider/transport retry
+2. LangGraph node retry
 
-Leaving both layers active can make the total number of network requests difficult to reason about. A single LangGraph attempt might itself trigger multiple provider attempts, multiplying the actual request count and making latency harder to predict.
+Keeping retry ownership in one place makes attempt counts, latency and tests easier to reason about.
 
-For this milestone, provider exception retries are disabled and LangGraph owns the retry policy. That gives the application one explicit place to configure and test retry count, delay, and eligible exception types.
-
-This is a deliberate milestone-level design choice. A production system may later introduce transport-specific retry requirements, rate-limit handling, circuit breakers, or provider failover, but those mechanisms should be designed together so that retries do not multiply unexpectedly.
+This is a milestone-level design choice. Production systems may later introduce rate-limit handling, circuit breakers or provider failover, but those mechanisms must be designed together so retries do not multiply unexpectedly.
 
 ## 7. Engineering conclusions
 
-1. **Normalize low-level failures at the integration boundary.** The EVM tool translates transport failures into `RpcUnavailableError`, so graph and application code depend on a stable exception contract.
-2. **Retry transient failures only.** A temporary RPC outage may recover; an invalid address or programming error will not be fixed by repeating the same operation.
-3. **Scope retries to the failing node.** The `get_balance` node is retried without restarting the whole workflow.
-4. **Count the first attempt.** `max_attempts=3` means one initial execution plus at most two retries, not three retries after the initial execution.
-5. **Keep known operational errors distinct from unexpected bugs.** The application maps expected failures to stable error codes but allows unknown exceptions to surface for diagnosis.
-6. **Test retry behavior deterministically.** Fakes and call counters verify the exact number of attempts without relying on a live network outage for unit tests.
+1. Normalize low-level failures at the integration boundary.
+2. Retry only explicitly classified transient failures.
+3. Scope retries to the operation that can transiently fail.
+4. Count the first execution as an attempt.
+5. Keep known operational errors distinct from unexpected program errors.
+6. Test retry behavior deterministically.
 
-## 8. Reproduction commands
+## 8. Relationship to later milestones
 
-Run unit tests (Anvil is not required):
+M2 adds an LLM intent layer above this deterministic boundary. M2 model-output repair is intentionally separate from RPC retry.
+
+M3 adds tool calling, but the RPC retry contract remains owned by the deterministic execution layer. The LLM must not bypass this boundary or implement its own uncontrolled RPC retry loop.
+
+## 9. Reproduction commands
+
+### Unit tests
 
 ```fish
 uv run pytest tests/unit/test_graph.py tests/unit/test_application.py -v
 ```
 
-Run integration tests (Anvil must be running at `http://127.0.0.1:8545`):
+### Anvil integration tests
+
+With Anvil running:
 
 ```fish
 uv run pytest tests/integration -v
 ```
 
-Run the CLI while Anvil is available:
+### Unavailable-RPC experiment
 
-```fish
-uv run chainops-agent --address 0x70997970C51812dc3A010C7d01b50e0d17dc79C8 --threshold-eth 100
-```
-
-For the unavailable-RPC experiment, stop Anvil and run the same command. The expected application error code is `RPC_UNAVAILABLE`, and the process should exit with status `1`.
-
-## 9. M1 validation record
-
-The completed M1 validation reported:
-
-- Unit tests: 10 passed.
-- Integration tests: 3 passed.
-- Ruff: all checks passed after import sorting.
-- Normal CLI execution: passed.
-- Verbose logging: application logs were visible without enabling noisy Web3.py / urllib3 debug output.
-- Unavailable-RPC CLI path: returned `RPC_UNAVAILABLE` and a non-zero exit status.
-
-These results record the validation performed during M1. Re-run the commands above before creating the final Git commit if code or dependencies have changed since that validation.
+Stop Anvil and run the normal CLI command. The expected application error is `RPC_UNAVAILABLE` and the process should exit with status `1`.
